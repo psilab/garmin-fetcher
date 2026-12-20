@@ -338,9 +338,9 @@ def test_aggregate_daily_health_totals(db_session):
     assert result["avg_resting_hr"] == pytest.approx(55.0)
 
 
-def _make_body_comp(sample_pk, day, weight_g=75000.0, **overrides):
+def _make_body_comp(measured_at_ms, day, weight_g=75000.0, **overrides):
     defaults = dict(
-        sample_pk=sample_pk,
+        measured_at_ms=measured_at_ms,
         date=day,
         weight_g=weight_g,
         body_fat_pct=None,
@@ -427,3 +427,28 @@ def test_aggregate_body_composition_zero_rows(db_session):
 
     assert result["count"] == 0
     assert result["avg_weight_g"] is None
+
+
+def test_list_strength_exercises_filters_by_date_and_category(db_session):
+    from app.mcp.server import list_strength_exercises
+    from app.models import WorkoutExercise
+
+    db_session.add_all(
+        [
+            _make_workout(1, "strength_training", datetime(2026, 12, 1, 18, 0, 0)),
+            _make_workout(2, "strength_training", datetime(2026, 12, 8, 18, 0, 0)),
+            WorkoutExercise(activity_id=1, position=0, category="SQUAT", sets=3, reps=30, max_weight_g=60000.0),
+            WorkoutExercise(activity_id=2, position=0, category="ROW", sets=3, reps=36, max_weight_g=32500.0),
+            WorkoutExercise(activity_id=2, position=1, category="SQUAT", sets=4, reps=32, max_weight_g=65000.0),
+        ]
+    )
+    db_session.commit()
+
+    everything = list_strength_exercises()
+    squats = list_strength_exercises(category="SQUAT")
+    first_week = list_strength_exercises(start=date(2026, 12, 1), end=date(2026, 12, 7))
+
+    assert [(e["activity_id"], e["category"]) for e in everything] == [(2, "ROW"), (2, "SQUAT"), (1, "SQUAT")]
+    assert [e["max_weight_g"] for e in squats] == [65000.0, 60000.0]
+    assert [e["activity_id"] for e in first_week] == [1]
+    assert "raw" not in everything[0]

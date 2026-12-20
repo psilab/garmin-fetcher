@@ -39,8 +39,8 @@ storing, computing) runs on the user's server; the *thinking* is done by Claude.
 | **The brain** | **Claude via MCP** | No custom chat UI, no in-app LLM orchestration, no API-key juggling for chat. Always latest Opus, with tools. |
 | **Background thinking** | **Claude Code routines** (`/schedule`) | Daily briefing = a scheduled agent that connects to the MCP server. Not a dumb cron — a reasoning agent. |
 | **Frontend** | Next.js 16 (App Router) | Read-only dashboards & charts (**Recharts**). Consult in-container Next 16 docs before FE work (`frontend/AGENTS.md`). |
-| **Garmin access** | `python-garminconnect` | Tokens in Docker volume; `login.py` bootstrap (MFA). Unofficial API — sync layer decouples app from Garmin breakage. |
-| **Runtime** | **Docker only** | Compose: `sqlite`(file volume) · `backend` (REST+MCP) · `sync worker` · `frontend`. Prod = GHCR + Traefik. |
+| **Garmin access** | Garmin **Personal API** (official, read-only) via `httpx` | Personal API key in env (`GARMIN_PERSONAL_API_KEY`), lifetime up to 1 year, exchanged for 24 h tokens. Replaced the unofficial `python-garminconnect` + `login.py`/MFA on 2026-12-20. No training readiness/status in this API — acute load is computed from per-activity training load. |
+| **Runtime** | **Docker only** | Compose: `sqlite`(file volume) · `backend` (REST+MCP+sync scheduler) · `frontend`. Prod = GHCR + Traefik. |
 
 ## Explicitly dropped (for now)
 
@@ -52,8 +52,9 @@ storing, computing) runs on the user's server; the *thinking* is done by Claude.
 
 ## Data domains
 
-From Garmin (via sync): workouts, sleep & recovery (HRV, body battery, training
-readiness), all-day health (steps/HR/stress/SpO2), body composition.
+From Garmin (via sync): workouts (+ per-exercise strength totals), sleep &
+recovery (HRV, body battery; training readiness only in pre-2026-12 history),
+all-day health (steps/HR/stress/SpO2), body composition, VO2max / fitness age.
 Outside Garmin: nutrition (manual), subjective journal (free text the coach
 factors in — "tweaked my leg"), biomarkers (manual, low priority).
 

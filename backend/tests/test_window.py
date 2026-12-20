@@ -80,3 +80,20 @@ def test_window_for_stale_sync_widens_to_catchup(db_session):
 
     assert start == date(2026, 6, 15)
     assert end == date(2026, 7, 5)
+
+
+def test_history_start_is_the_first_workout_or_the_fallback(db_session):
+    from datetime import datetime
+
+    from app.models import Workout
+    from app.sync.common import HISTORY_FALLBACK_START, history_start
+
+    assert history_start(db_session) == HISTORY_FALLBACK_START
+
+    db_session.add_all([
+        Workout(activity_id=2, activity_type="running", start_time=datetime(2022, 3, 4, 7), raw="{}"),
+        Workout(activity_id=1, activity_type="running", start_time=datetime(2021, 6, 26, 18), raw="{}"),
+    ])
+    db_session.commit()
+
+    assert history_start(db_session) == "2021-06-26"

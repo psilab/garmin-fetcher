@@ -21,9 +21,6 @@ const CARD_CLASS =
 const ERROR_CARD_CLASS =
   "rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950";
 
-// Cards that carry the workouts freshness caveat (CONTEXT §deferred).
-const FRESHNESS_CAVEAT_NAMES = new Set(["workouts", "training_load"]);
-
 // Convert a grams-valued metric result to kilograms for display (weight_g → kg).
 // Nulls (missing weigh-ins) pass through so the chart's connectNulls still works.
 function gramsToKg(
@@ -131,11 +128,6 @@ export default async function MetricCard({ name, range }: MetricCardProps) {
       <div className="mt-4">
         <MetricChart series={series} secondary={secondary} />
       </div>
-      {FRESHNESS_CAVEAT_NAMES.has(name) ? (
-        <p className="mt-2 text-sm text-zinc-500">
-          Workouts sync on manual backfill — may lag recent activity.
-        </p>
-      ) : null}
     </section>
   );
 }

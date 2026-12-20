@@ -1,20 +1,32 @@
+"""Workouts sync: activity mapping, strength exercises, edit window."""
+
 import json
-from datetime import datetime
+from datetime import date, datetime
 
-from app.models import Workout
-from app.sync.workouts import backfill_workouts, map_activity_to_row
+from sqlalchemy import select
+
+from app.models import Workout, WorkoutExercise
+from app.sync.workouts import (
+    EDIT_WINDOW_DAYS,
+    backfill_workouts,
+    map_activity_to_row,
+    map_exercise_sets,
+    sync_workouts_window,
+    workouts_window,
+)
+from tests.conftest import load_fixture
 
 
-class FakeGarminClient:
-    """Stand-in for garminconnect.Garmin -- returns a canned activity list."""
+class FakeClient:
+    """Stand-in for PersonalApiClient.activities -- returns a canned list."""
 
     def __init__(self, activities):
-        self.activities = activities
-        self.calls = 0
+        self.activities_payload = activities
+        self.calls = []
 
-    def get_activities_by_date(self, startdate, enddate, sortorder="asc"):
-        self.calls += 1
-        return self.activities
+    def activities(self, start, end):
+        self.calls.append((start, end))
+        return self.activities_payload
 
 
 def _synthetic_activities():
@@ -27,6 +39,7 @@ def _synthetic_activities():
             "duration": 1800.0 + i,
             "averageHR": 140,
             "calories": 400,
+            "activityTrainingLoad": 50.0 + i,
         }
         for i in range(3)
     ]
@@ -36,91 +49,112 @@ def test_map_activity_to_row_maps_known_fields(sample_activity):
     row = map_activity_to_row(sample_activity)
 
     assert row["activity_id"] == sample_activity["activityId"]
-    assert isinstance(row["activity_id"], int)
     assert row["activity_type"] == sample_activity["activityType"]["typeKey"]
-    assert row["start_time"] == datetime.strptime(
-        sample_activity["startTimeLocal"], "%Y-%m-%d %H:%M:%S"
-    )
+    assert row["start_time"] == datetime.strptime(sample_activity["startTimeLocal"], "%Y-%m-%d %H:%M:%S")
     assert row["distance_m"] == sample_activity["distance"]
-    assert row["duration_s"] == sample_activity["duration"]
-    assert row["average_hr"] == int(sample_activity["averageHR"])
-    assert row["calories"] == int(sample_activity["calories"])
-    assert row["raw"] == json.dumps(sample_activity, sort_keys=True)
+    assert json.loads(row["raw"]) == sample_activity
 
 
-def test_map_activity_to_row_handles_missing_optional_fields():
-    synthetic = {
-        "activityId": 999,
-        "activityType": {"typeKey": "manual_entry"},
-        "startTimeLocal": "2026-01-01 07:00:00",
-        # no distance, duration, averageHR, calories - a manually-logged activity
-    }
+def test_map_activity_to_row_maps_personal_api_payload():
+    strength, walk = load_fixture("personal_activities")
 
-    row = map_activity_to_row(synthetic)
+    row = map_activity_to_row(strength)
 
-    assert row["activity_id"] == 999
-    assert row["activity_type"] == "manual_entry"
-    assert row["distance_m"] is None
-    assert row["duration_s"] is None
+    assert row["activity_id"] == strength["activityId"]
+    assert row["training_load"] == strength["activityTrainingLoad"]
+    assert row["average_hr"] == int(strength["averageHR"])
+    assert map_activity_to_row(walk)["activity_type"] == walk["activityType"]["typeKey"]
+
+
+def test_map_activity_to_row_degrades_bad_optional_fields():
+    raw = {"activityId": 1, "startTimeLocal": "2026-01-01 07:00:00", "averageHR": "n/a", "activityTrainingLoad": "x"}
+
+    row = map_activity_to_row(raw)
+
     assert row["average_hr"] is None
-    assert row["calories"] is None
-    assert row["raw"] == json.dumps(synthetic, sort_keys=True)
-
-
-def test_map_activity_defaults_activity_type_when_typekey_missing():
-    # activity_type is NOT NULL; a missing typeKey must degrade to "unknown"
-    # rather than producing None (which would raise IntegrityError on insert).
-    row = map_activity_to_row(
-        {"activityId": 7, "startTimeLocal": "2026-01-01 07:00:00"}
-    )
+    assert row["training_load"] is None
     assert row["activity_type"] == "unknown"
 
 
-def test_map_activity_raises_on_missing_essential_fields():
-    import pytest
+def test_map_exercise_sets_from_live_strength_payload():
+    strength, walk = load_fixture("personal_activities")
+    expected = [e for e in strength["summarizedExerciseSets"] if e.get("category")]
 
-    with pytest.raises(ValueError):
-        map_activity_to_row({"startTimeLocal": "2026-01-01 07:00:00"})  # no activityId
-    with pytest.raises(ValueError):
-        map_activity_to_row({"activityId": 1})  # no startTimeLocal
-    with pytest.raises(ValueError):
-        map_activity_to_row({"activityId": 1, "startTimeLocal": "not-a-date"})
+    rows = map_exercise_sets(strength)
 
-
-def test_backfill_skips_unmappable_rows_without_aborting(db_session):
-    activities = _synthetic_activities()  # 3 good rows
-    activities.insert(1, {"activityType": {"typeKey": "running"}})  # bad: no id/time
-    client = FakeGarminClient(activities)
-
-    count = backfill_workouts(db_session, client)
-
-    # The one bad row is skipped; the 3 good rows still persist.
-    assert count == 3
-    assert db_session.query(Workout).count() == 3
+    assert len(rows) == len(expected)
+    first, src = rows[0], expected[0]
+    assert first["activity_id"] == strength["activityId"]
+    assert first["category"] == src["category"]
+    assert first["sets"] == src["sets"]
+    assert first["reps"] == src["reps"]
+    assert first["max_weight_g"] == src["maxWeight"]
+    assert first["duration_s"] == src["duration"] / 1000
+    assert map_exercise_sets(walk) == []
 
 
 def test_backfill_workouts_inserts_rows(db_session):
-    client = FakeGarminClient(_synthetic_activities())
+    client = FakeClient(_synthetic_activities())
 
     count = backfill_workouts(db_session, client)
 
     assert count == 3
-    assert db_session.query(Workout).count() == 3
+    rows = db_session.execute(select(Workout).order_by(Workout.activity_id)).scalars().all()
+    assert [r.activity_id for r in rows] == [100, 101, 102]
+    assert rows[0].training_load == 50.0
+    assert client.calls[0][0] == "2000-01-01"
 
 
-def test_backfill_workouts_is_idempotent(db_session):
+def test_sync_is_idempotent_and_updates_in_place(db_session):
     activities = _synthetic_activities()
-    client = FakeGarminClient(activities)
-
-    backfill_workouts(db_session, client)
-    assert db_session.query(Workout).count() == 3
-
-    # Simulate an edit on Garmin's side between runs (e.g. corrected calories).
+    sync_workouts_window(db_session, FakeClient(activities), "2026-01-01", "2026-01-31", throttle=0)
     activities[0]["calories"] = 999
 
-    count = backfill_workouts(db_session, client)
+    sync_workouts_window(db_session, FakeClient(activities), "2026-01-01", "2026-01-31", throttle=0)
+
+    rows = db_session.execute(select(Workout)).scalars().all()
+    assert len(rows) == 3
+    assert db_session.get(Workout, 100).calories == 999
+
+
+def test_edited_exercises_replace_the_stored_ones(db_session):
+    strength = load_fixture("personal_activities")[0]
+    sync_workouts_window(db_session, FakeClient([strength]), "2026-11-01", "2026-12-31", throttle=0)
+    edited = dict(strength, summarizedExerciseSets=[{"category": "BENCH_PRESS", "sets": 5, "reps": 25}])
+
+    sync_workouts_window(db_session, FakeClient([edited]), "2026-11-01", "2026-12-31", throttle=0)
+
+    stored = db_session.execute(select(WorkoutExercise)).scalars().all()
+    assert [(e.category, e.sets, e.reps) for e in stored] == [("BENCH_PRESS", 5, 25)]
+
+
+def test_backfill_skips_unmappable_rows_without_aborting(db_session):
+    activities = _synthetic_activities()
+    activities.insert(1, {"activityType": {"typeKey": "running"}})  # no activityId
+    activities.insert(2, {"activityId": 999, "startTimeLocal": "garbage"})
+
+    count = backfill_workouts(db_session, FakeClient(activities))
 
     assert count == 3
-    assert db_session.query(Workout).count() == 3
-    updated = db_session.get(Workout, activities[0]["activityId"])
-    assert updated.calories == 999
+
+
+def test_workouts_window_backfills_empty_table_then_covers_edit_window(db_session):
+    today = date(2026, 12, 20)
+    assert workouts_window(db_session, today) == (None, today)
+
+    sync_workouts_window(db_session, FakeClient([
+        {"activityId": 1, "startTimeLocal": "2026-12-19 07:00:00"}
+    ]), "2026-12-01", "2026-12-20", throttle=0)
+    start, end = workouts_window(db_session, today)
+    assert (today - start).days == EDIT_WINDOW_DAYS
+    assert end == today
+
+
+def test_workouts_window_catches_up_after_long_downtime(db_session):
+    sync_workouts_window(db_session, FakeClient([
+        {"activityId": 1, "startTimeLocal": "2026-01-05 07:00:00"}
+    ]), "2026-01-01", "2026-01-31", throttle=0)
+
+    start, _ = workouts_window(db_session, date(2026, 12, 20))
+
+    assert start == date(2026, 1, 5)

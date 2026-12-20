@@ -14,6 +14,7 @@ EXPECTED_COLUMNS = {
     "duration_s",
     "average_hr",
     "calories",
+    "training_load",
     "raw",
     "synced_at",
 }
@@ -50,7 +51,7 @@ EXPECTED_DAILY_HEALTH_COLUMNS = {
 }
 
 EXPECTED_BODY_COMPOSITION_COLUMNS = {
-    "sample_pk",
+    "measured_at_ms",
     "date",
     "weight_g",
     "body_fat_pct",
@@ -261,3 +262,56 @@ def test_journal_fts_trigger_syncs_on_insert(tmp_path):
         ).fetchall()
 
     assert len(rows) == 1
+
+
+def test_0006_backfills_training_load_exercises_and_rekeys_weigh_ins(tmp_path):
+    """Rows stored by the old SSO sync survive 0006: per-activity training load
+    and strength exercises are lifted out of the stored payloads, and weigh-ins
+    are re-keyed from samplePk to their measurement time (Personal API has no
+    samplePk), so a re-sync updates them instead of duplicating."""
+    import json
+
+    db_path = tmp_path / "data.db"
+    url = f"sqlite:///{db_path}"
+    config = Config(str(ALEMBIC_INI))
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "0005")
+
+    engine = create_engine(url)
+    strength = {
+        "activityId": 1,
+        "activityTrainingLoad": 61.5,
+        "summarizedExerciseSets": [
+            {"category": "ROW", "subCategory": "SINGLE_ARM_CABLE_ROW", "reps": 66, "sets": 3,
+             "maxWeight": 32500, "volume": 2080000, "duration": 172267.0},
+            {"subCategory": "NO_CATEGORY"},
+        ],
+    }
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO workouts (activity_id, activity_type, start_time, raw) VALUES "
+                 "(1, 'strength_training', '2026-12-03 18:22:00', :a), "
+                 "(2, 'walking', '2026-12-04 08:00:00', :b), "
+                 "(3, 'walking', '2026-12-05 08:00:00', 'not json')"),
+            {"a": json.dumps(strength), "b": json.dumps({"activityId": 2})},
+        )
+        conn.execute(
+            text("INSERT INTO body_composition (sample_pk, date, weight_g, raw) VALUES "
+                 "(555, '2026-10-06', 78099.0, :w)"),
+            {"w": json.dumps({"samplePk": 555, "date": 1791272789003, "weight": 78099.0})},
+        )
+
+    command.upgrade(config, "0006")
+
+    with engine.connect() as conn:
+        loads = dict(conn.execute(text("SELECT activity_id, training_load FROM workouts")).all())
+        assert loads == {1: 61.5, 2: None, 3: None}
+
+        exercises = conn.execute(
+            text("SELECT activity_id, position, category, sets, reps, max_weight_g, volume_g, duration_s "
+                 "FROM workout_exercises")
+        ).all()
+        assert exercises == [(1, 0, "ROW", 3, 66, 32500.0, 2080000.0, 172.267)]
+
+        keys = conn.execute(text("SELECT measured_at_ms, weight_g FROM body_composition")).all()
+        assert keys == [(1791272789003, 78099.0)]

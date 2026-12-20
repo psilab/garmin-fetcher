@@ -29,25 +29,8 @@ def sample_activity():
         return json.load(f)
 
 
-@pytest.fixture
-def sample_sleep():
-    """Live-captured {"sleep": get_sleep_data(...), "body_battery":
-    get_body_battery(...)} payload (see Plan 02-01's capture_fixtures.py)."""
-    with open(FIXTURES_DIR / "sample_sleep.json") as f:
-        return json.load(f)
-
-
-@pytest.fixture
-def sample_daily_health():
-    """Live-captured get_stats(cdate) bundle (see Plan 02-01's
-    capture_fixtures.py) -- the PRIMARY daily-health getter."""
-    with open(FIXTURES_DIR / "sample_daily_health.json") as f:
-        return json.load(f)
-
-
-@pytest.fixture
-def sample_weigh_ins():
-    """Live-captured get_weigh_ins(start, end) RANGE payload (see Plan
-    02-01's capture_fixtures.py) -- dailyWeightSummaries -> allWeightMetrics."""
-    with open(FIXTURES_DIR / "sample_weigh_ins.json") as f:
+def load_fixture(name: str):
+    """A redacted live Personal API payload from ``tests/fixtures/<name>.json``
+    (captured 2026-12-20; see ``scripts/probe_personal_api.py``)."""
+    with open(FIXTURES_DIR / f"{name}.json") as f:
         return json.load(f)

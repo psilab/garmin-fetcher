@@ -5,13 +5,15 @@ services:
     networks:
       - web
     volumes:
-      - garmin_tokens:/tokens
       - sqlite_data:/app/data
     environment:
       # `:?` makes `docker compose up` fail loudly if MCP_TOKEN is unset/empty on
       # the host, instead of silently passing an empty token (which the app also
       # now rejects at startup — see backend/app/mcp/auth.py).
       - MCP_TOKEN=${MCP_TOKEN:?MCP_TOKEN must be set on the host/.env}
+      # Garmin Personal API key (https://connect.garmin.com/app/settings/personalApiToken).
+      # Same fail-loud guard: no key means no sync, so refuse to start without one.
+      - GARMIN_PERSONAL_API_KEY=${GARMIN_PERSONAL_API_KEY:?GARMIN_PERSONAL_API_KEY must be set on the host/.env}
     labels:
       # MCP is served path-based on the existing host (garmin.psi.makeup/mcp) so it
       # reuses the frontend's TLS cert and needs no dedicated DNS record. The router
@@ -50,7 +52,6 @@ services:
       - "traefik.http.routers.garmin-frontend.middlewares=garmin-dashboard-auth"
 
 volumes:
-  garmin_tokens:
   sqlite_data:
 
 networks:

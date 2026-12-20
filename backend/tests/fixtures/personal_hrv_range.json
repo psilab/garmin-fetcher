@@ -1,0 +1,47 @@
+[
+ {
+  "baseline": {
+   "balancedLow": 28,
+   "balancedUpper": 35,
+   "lowUpper": 26,
+   "markerValue": 0.25
+  },
+  "calendarDate": "2026-12-16",
+  "createTimeStamp": "2026-12-15T18:43:26.492",
+  "feedbackPhrase": "HRV_BALANCED_8",
+  "lastNight5MinHigh": 48,
+  "lastNightAvg": 30,
+  "status": "BALANCED",
+  "weeklyAvg": 28
+ },
+ {
+  "baseline": {
+   "balancedLow": 27,
+   "balancedUpper": 35,
+   "lowUpper": 26,
+   "markerValue": 0.4375
+  },
+  "calendarDate": "2026-12-17",
+  "createTimeStamp": "2026-12-16T19:23:08.619",
+  "feedbackPhrase": "HRV_BALANCED_5",
+  "lastNight5MinHigh": 62,
+  "lastNightAvg": 38,
+  "status": "BALANCED",
+  "weeklyAvg": 30
+ },
+ {
+  "baseline": {
+   "balancedLow": 27,
+   "balancedUpper": 35,
+   "lowUpper": 26,
+   "markerValue": 0.4375
+  },
+  "calendarDate": "2026-12-18",
+  "createTimeStamp": "2026-12-17T18:07:43.794",
+  "feedbackPhrase": "HRV_BALANCED_6",
+  "lastNight5MinHigh": 49,
+  "lastNightAvg": 30,
+  "status": "BALANCED",
+  "weeklyAvg": 30
+ }
+]

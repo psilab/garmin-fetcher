@@ -31,6 +31,20 @@ def _upsert(session, model, row: dict, key: str) -> None:
     session.execute(stmt)
 
 
+HISTORY_FALLBACK_START = "2015-01-01"
+
+
+def history_start(session) -> str:
+    """Where a full backfill of a per-day domain starts: the first recorded
+    workout (the account's history barely predates it), or
+    ``HISTORY_FALLBACK_START`` when there are no workouts yet. Saves thousands
+    of empty per-day calls on a first backfill."""
+    from app.models import Workout
+
+    first = session.execute(select(func.min(Workout.start_time))).scalar_one_or_none()
+    return first.date().isoformat() if first else HISTORY_FALLBACK_START
+
+
 def window_for(
     session, model, today: date | None = None, min_days: int = 7
 ) -> tuple[date | None, date]:

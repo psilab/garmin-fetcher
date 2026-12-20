@@ -2,7 +2,7 @@
 
 from datetime import date as date_, datetime
 
-from sqlalchemy import Date, DateTime, Float, Integer, String, Text, func
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -26,21 +26,48 @@ class Workout(Base):
     duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     average_hr: Mapped[int | None] = mapped_column(Integer, nullable=True)
     calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Garmin's per-activity ``activityTrainingLoad``; source of the computed
+    # acute load (``longevity_markers.training_load``).
+    training_load: Mapped[float | None] = mapped_column(Float, nullable=True)
     raw: Mapped[str] = mapped_column(Text, nullable=False)
     synced_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
 
 
+class WorkoutExercise(Base):
+    """One exercise of a strength workout, from Garmin's
+    ``summarizedExerciseSets``: totals per exercise, not per individual set.
+
+    Replaced wholesale on every upsert of the parent workout
+    (``sync/workouts.store_activity``), so edits in Garmin Connect win.
+    Weights are in grams, like ``body_composition.weight_g``.
+    """
+
+    __tablename__ = "workout_exercises"
+
+    activity_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workouts.activity_id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category: Mapped[str] = mapped_column(String, nullable=False)
+    sub_category: Mapped[str | None] = mapped_column(String, nullable=True)
+    sets: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_weight_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class Sleep(Base):
     """A single day's sleep / recovery summary.
 
     Keyed on the calendar ``date`` so repeated syncs upsert idempotently.
-    Typed columns mirror confirmed live get_sleep_data / get_training_* keys;
-    the full raw JSON payload is kept (DATA-07) so nothing is lost.
+    The full raw JSON payload is kept (DATA-07) so nothing is lost.
 
-    Body-battery high/low have no clean scalar in get_sleep_data/get_body_battery
-    (see 02-01-SUMMARY) — Plan 02-02 chooses the source; the columns stay Integer.
+    ``training_readiness`` / ``training_status`` come from the old SSO sync
+    only: the Personal API does not expose them, so rows synced since then
+    leave them NULL (see ``sync/sleep.py``).
     """
 
     __tablename__ = "sleep"
@@ -63,10 +90,9 @@ class Sleep(Base):
 
 
 class DailyHealth(Base):
-    """A single day's all-day health summary (from get_stats).
+    """A single day's all-day health summary (Personal API ``daily_summary``).
 
-    Keyed on the calendar ``date``. Typed columns mirror confirmed get_stats
-    keys; the full raw JSON payload is kept (DATA-07).
+    Keyed on the calendar ``date``. The full raw JSON payload is kept (DATA-07).
     """
 
     __tablename__ = "daily_health"
@@ -93,12 +119,10 @@ class LongevityMarker(Base):
     """A single day's longevity markers (VO2max, fitness age, training load).
 
     Keyed on the calendar ``date`` so repeated syncs upsert idempotently.
-    D-05/D-01 correction: unlike Sleep/DailyHealth/BodyComposition (typed
-    columns sourced from ``raw`` payloads already being fetched elsewhere),
-    these columns are populated by a NEW Garmin sync
-    (``app/sync/longevity.py`` calling ``get_max_metrics``/
-    ``get_training_status``), never backfilled from any existing ``raw``
-    payload. Full raw JSON payload is kept (DATA-07).
+    ``vo2max`` and ``fitness_age`` come from Garmin. ``training_load`` is our
+    own acute load: the 7-day sum of ``workouts.training_load``, computed in
+    ``app/sync/longevity.py`` (the Personal API has no training-status
+    endpoint).
     """
 
     __tablename__ = "longevity_markers"
@@ -116,15 +140,16 @@ class LongevityMarker(Base):
 class BodyComposition(Base):
     """A single weigh-in event (body composition).
 
-    Keyed on Garmin's stable per-event ``sample_pk`` (confirmed ``samplePk`` in
-    the live get_weigh_ins payload) so repeated syncs upsert idempotently. The
+    Keyed on the measurement time ``measured_at_ms`` (Garmin's ``date`` field,
+    epoch milliseconds) so repeated syncs upsert idempotently. The Personal API
+    has no ``samplePk``, and migration 0006 re-keyed the older rows. The
     calendar ``date`` is a NON-PK NOT-NULL column used by the catch-up window
-    (Plan 05) and MCP filters. Full raw JSON payload is kept (DATA-07).
+    and MCP filters. Full raw JSON payload is kept (DATA-07).
     """
 
     __tablename__ = "body_composition"
 
-    sample_pk: Mapped[int] = mapped_column(Integer, primary_key=True)
+    measured_at_ms: Mapped[int] = mapped_column(Integer, primary_key=True)
     date: Mapped[date_] = mapped_column(Date, nullable=False)
     weight_g: Mapped[float | None] = mapped_column(Float, nullable=True)
     body_fat_pct: Mapped[float | None] = mapped_column(Float, nullable=True)

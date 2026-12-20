@@ -1,28 +1,23 @@
 """Garmin weigh-ins -> BodyComposition row mapping and idempotent sync.
 
-EVENT-grained (not per-day): keyed on Garmin's stable ``samplePk`` event key,
-not the calendar date -- rows only exist when weigh-ins exist. Uses the cheap
-RANGE getter ``get_weigh_ins(start, end)``, which returns a whole date span in
-ONE call (RESEARCH KEY DIVERGENCE from sleep/daily_health's per-day loop --
-this module is modeled on ``sync/workouts.py``'s range-getter backfill shape,
-NOT the per-day loop). See ``backend/tests/fixtures/sample_weigh_ins.json``
-and 02-01-SUMMARY.md for the confirmed live payload shape.
+EVENT-grained (not per-day): rows exist only where weigh-ins exist. Uses the
+Personal API RANGE call ``weight_range(start, end)``, which returns a whole span
+in ONE call (it accepted 366 days live).
 
-Field names below are the EXACT names confirmed against a real, live Garmin
-``get_weigh_ins`` payload -- not assumed from memory or documentation, per
-RESEARCH.md Pitfall 2.
+Natural key: the Personal API drops the old ``samplePk``, so each event is
+keyed on its measurement time ``date`` (epoch milliseconds). The old SSO
+payloads carried the same field, and migration 0006 re-keyed the rows already
+stored. See ``tests/fixtures/personal_weight_range.json``.
 """
 
 import json
 import time
 from datetime import date
 
+from app.garmin import chunked
 from app.models import BodyComposition
 from app.sync.common import _upsert
 
-# Cheap insurance against Garmin's unofficial-API rate limiting (RESEARCH.md
-# Pitfall 3) -- a single delay per range-fetching call, mirroring
-# backfill_workouts' one-call-one-throttle shape (not a per-day loop).
 _DEFAULT_THROTTLE = 0.2
 
 
@@ -30,7 +25,7 @@ def map_body_comp_to_row(entry: dict) -> dict:
     """Map a single weigh-in event (one item from ``allWeightMetrics``) onto
     a ``BodyComposition`` row dict.
 
-    ``samplePk`` (the stable per-event key -> the ``sample_pk`` PK) and
+    ``date`` (the measurement time in epoch ms -> the ``measured_at_ms`` PK) and
     ``calendarDate`` (-> the non-PK ``date`` column) are the two fields a row
     cannot exist without -- missing/unparseable raises ``ValueError`` so the
     caller can skip *that* weigh-in without aborting the whole sync (mirrors
@@ -38,9 +33,9 @@ def map_body_comp_to_row(entry: dict) -> dict:
     degrade to ``None`` when absent (T-02-1x). ``raw`` is always preserved as
     ``json.dumps(entry, sort_keys=True)`` (DATA-07/D-06).
     """
-    sample_pk = entry.get("samplePk")
-    if sample_pk is None:
-        raise ValueError("weigh-in entry is missing required 'samplePk'")
+    measured_at_ms = entry.get("date")
+    if measured_at_ms is None:
+        raise ValueError("weigh-in entry is missing required 'date' (epoch ms)")
 
     calendar_date = entry.get("calendarDate")
     if not calendar_date:
@@ -53,7 +48,7 @@ def map_body_comp_to_row(entry: dict) -> dict:
     body_fat = entry.get("bodyFat")
 
     return {
-        "sample_pk": int(sample_pk),
+        "measured_at_ms": int(measured_at_ms),
         "date": row_date,
         "weight_g": float(weight) if weight is not None else None,
         "body_fat_pct": float(body_fat) if body_fat is not None else None,
@@ -62,7 +57,7 @@ def map_body_comp_to_row(entry: dict) -> dict:
 
 
 def _iter_weigh_in_entries(payload: dict):
-    """Flatten a ``get_weigh_ins`` payload's ``dailyWeightSummaries`` ->
+    """Flatten a ``weight_range`` payload's ``dailyWeightSummaries`` ->
     ``allWeightMetrics`` structure into individual weigh-in event dicts.
 
     Missing/empty keys degrade to zero entries (D-04 -- weigh-ins are sparse,
@@ -76,26 +71,24 @@ def _iter_weigh_in_entries(payload: dict):
 def sync_body_composition_window(
     session, client, start: str, end: str, throttle: float = _DEFAULT_THROTTLE
 ) -> int:
-    """Sync a single ``[start, end]`` window via ONE call to the RANGE getter
-    ``get_weigh_ins`` (RESEARCH KEY DIVERGENCE -- no per-day iteration, unlike
-    ``sleep``/``daily_health``; this is the same one-call shape as
-    ``backfill_workouts``).
+    """Sync a ``[start, end]`` window with one ``weight_range`` call per year of span.
 
-    Reuses the already-authenticated ``client`` (never re-logs in -- T-02-02).
     Per-entry isolation: one malformed weigh-in is skipped and logged, never
     aborting the whole run (CR-01/CR-02 lesson). A span with zero weigh-ins
     produces zero rows without raising (D-04). Re-syncing a window with a
     corrected weigh-in updates the existing event row in place (self-heal --
-    upsert is keyed on ``sample_pk``, never ``date``).
+    upsert is keyed on ``measured_at_ms``, never the calendar ``date``).
     """
-    try:
-        payload = client.get_weigh_ins(start, end)
-    finally:
-        time.sleep(throttle)
+    entries = []
+    for chunk_start, chunk_end in chunked(date.fromisoformat(start), date.fromisoformat(end), days=365):
+        try:
+            entries.extend(_iter_weigh_in_entries(client.weight_range(chunk_start.isoformat(), chunk_end.isoformat())))
+        finally:
+            time.sleep(throttle)
 
     count = 0
     skipped = 0
-    for entry in _iter_weigh_in_entries(payload):
+    for entry in entries:
         try:
             row = map_body_comp_to_row(entry)
         except Exception as exc:  # untrusted Garmin JSON: isolate the entry, never abort the run (CR-01)
@@ -105,10 +98,10 @@ def sync_body_composition_window(
             # abort the whole run. KeyboardInterrupt/SystemExit are
             # BaseException, so they still propagate.
             skipped += 1
-            spk = entry.get("samplePk") if isinstance(entry, dict) else None
-            print(f"[sync:body_composition] skipped weigh-in {spk!r}: {type(exc).__name__}: {exc}")
+            ts = entry.get("date") if isinstance(entry, dict) else None
+            print(f"[sync:body_composition] skipped weigh-in {ts!r}: {type(exc).__name__}: {exc}")
             continue
-        _upsert(session, BodyComposition, row, key="sample_pk")
+        _upsert(session, BodyComposition, row, key="measured_at_ms")
         count += 1
 
     session.commit()
@@ -120,9 +113,9 @@ def sync_body_composition_window(
 
 
 def backfill_body_composition(
-    session, client, start: str = "2000-01-01", end: str | None = None
+    session, client, start: str = "2015-01-01", end: str | None = None
 ) -> int:
-    """Full-history backfill: one range-getter call spanning ``start``..today
+    """Full-history backfill: one range call spanning ``start``..today
     (or ``end``), upserting every weigh-in event found."""
     return sync_body_composition_window(
         session, client, start, end or date.today().isoformat()

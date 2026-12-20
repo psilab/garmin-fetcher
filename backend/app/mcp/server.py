@@ -21,7 +21,7 @@ from ..analysis.correlate import compute_correlation
 from ..analysis.registry import METRICS
 from ..analysis.trend import compute_trend
 from ..db import SessionLocal
-from ..models import BodyComposition, DailyHealth, Goal, JournalEntry, Sleep, Workout
+from ..models import BodyComposition, DailyHealth, Goal, JournalEntry, Sleep, Workout, WorkoutExercise
 from .auth import BearerAuthMiddleware
 
 mcp = FastMCP("Garmin Coach")
@@ -36,6 +36,7 @@ _SUMMARY_COLUMNS = (
     "duration_s",
     "average_hr",
     "calories",
+    "training_load",
     "synced_at",
 )
 
@@ -112,6 +113,44 @@ def filter_workouts(
         session.close()
 
 
+_EXERCISE_COLUMNS = (
+    "category",
+    "sub_category",
+    "sets",
+    "reps",
+    "max_weight_g",
+    "volume_g",
+    "duration_s",
+)
+
+
+@mcp.tool
+def list_strength_exercises(
+    start: date | None = None,
+    end: date | None = None,
+    category: str | None = None,
+) -> list[dict]:
+    """Per-exercise totals of strength workouts (sets, reps, max weight and
+    volume in grams), newest workout first. ``category`` is Garmin's exercise
+    category, e.g. "SQUAT", "ROW" or "BENCH_PRESS". These are summaries per
+    exercise, not individual sets."""
+    session = SessionLocal()
+    try:
+        stmt = select(Workout.activity_id, Workout.start_time, WorkoutExercise).join(
+            WorkoutExercise, WorkoutExercise.activity_id == Workout.activity_id
+        )
+        stmt = _apply_filters(stmt, None, start, end)
+        if category is not None:
+            stmt = stmt.where(WorkoutExercise.category == category)
+        stmt = stmt.order_by(Workout.start_time.desc(), WorkoutExercise.position.asc())
+        return [
+            {"activity_id": aid, "start_time": started, **{c: getattr(ex, c) for c in _EXERCISE_COLUMNS}}
+            for aid, started, ex in session.execute(stmt).all()
+        ]
+    finally:
+        session.close()
+
+
 @mcp.tool
 def aggregate_workouts(
     activity_type: str | None = None,
@@ -149,6 +188,8 @@ def compare_periods(
 
 # Excludes `raw` -- the coach doesn't need the raw Garmin sleep JSON, and
 # `raw` may carry PII/intraday detail (T-02-06 mitigation).
+# `training_readiness` / `training_status` are history only: the Personal API
+# does not expose them, so nights synced since the migration have NULL there.
 _SLEEP_SUMMARY_COLUMNS = (
     "date",
     "sleep_score",
@@ -206,7 +247,8 @@ def filter_sleep(start: date | None = None, end: date | None = None) -> list[dic
 @mcp.tool
 def aggregate_sleep(start: date | None = None, end: date | None = None) -> dict:
     """Count + averages (sleep score, HRV, body battery, training
-    readiness) over a filtered set of nights."""
+    readiness) over a filtered set of nights. Training readiness exists only
+    for nights synced before the Personal API migration (Dec 2026)."""
     session = SessionLocal()
     try:
         stmt = select(
@@ -325,14 +367,14 @@ def aggregate_daily_health(start: date | None = None, end: date | None = None) -
 
 
 # --- Body-composition tools (DATA-04 -- list/filter/aggregate, mirroring
-# the daily-health trio). Event-grained (keyed on sample_pk, not date), but
+# the daily-health trio). Event-grained (keyed on measured_at_ms, not date), but
 # reads are still filtered/ordered on the non-PK `date` column like every
 # other domain's MCP tools. ---
 
 # Excludes `raw` -- the coach doesn't need the raw Garmin weigh-in JSON
 # (T-02-12 mitigation).
 _BODY_COMP_SUMMARY_COLUMNS = (
-    "sample_pk",
+    "measured_at_ms",
     "date",
     "weight_g",
     "body_fat_pct",
@@ -374,7 +416,7 @@ def aggregate_body_composition(start: date | None = None, end: date | None = Non
     session = SessionLocal()
     try:
         stmt = select(
-            func.count(BodyComposition.sample_pk),
+            func.count(BodyComposition.measured_at_ms),
             func.avg(BodyComposition.weight_g),
             func.avg(BodyComposition.body_fat_pct),
         )
@@ -407,7 +449,8 @@ def _resolve_metric(name: str):
 @mcp.tool
 def get_trend(metric: str, start: date | None = None, end: date | None = None) -> dict:
     """Trend + rolling baseline + robust deviation verdict for a registered
-    metric over a date range."""
+    metric over a date range. ``training_load`` is the acute load: the sum
+    of per-activity training load over the trailing 7 days."""
     spec = _resolve_metric(metric)
     session = SessionLocal()
     try:

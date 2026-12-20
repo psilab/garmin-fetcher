@@ -1,6 +1,6 @@
 fastapi==0.139.0
 uvicorn[standard]==0.50.0
-garminconnect==0.3.6
+httpx==0.29.0
 fastmcp==3.4.2
 mcp==1.28.1
 sqlalchemy==2.0.51

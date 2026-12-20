@@ -33,5 +33,7 @@ METRICS: dict[str, MetricSpec] = {
     # `raw` payload. 180-day default window for VO2max's longer-arc
     # trajectory per D-06/RESEARCH.md Pattern 1.
     "vo2max": MetricSpec(LongevityMarker, "vo2max", default_window_days=180),
+    # Acute load: 7-day sum of per-activity training load, computed by
+    # app/sync/longevity.py from workouts (Personal API has no training status).
     "training_load": MetricSpec(LongevityMarker, "training_load"),
 }

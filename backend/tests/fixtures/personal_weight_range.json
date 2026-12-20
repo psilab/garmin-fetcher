@@ -1,0 +1,109 @@
+{
+ "dailyWeightSummaries": [
+  {
+   "allWeightMetrics": [
+    {
+     "bmi": null,
+     "bodyFat": null,
+     "bodyWater": null,
+     "boneMass": null,
+     "calendarDate": "2026-10-06",
+     "date": 1791272789003,
+     "metabolicAge": null,
+     "muscleMass": null,
+     "physiqueRating": null,
+     "timestampGMT": 1791225989003,
+     "visceralFat": null,
+     "weight": 78099.0,
+     "weightDelta": -900.0000000000057
+    }
+   ],
+   "latestWeight": {
+    "bmi": null,
+    "bodyFat": null,
+    "bodyWater": null,
+    "boneMass": null,
+    "calendarDate": "2026-10-06",
+    "date": 1791272789003,
+    "metabolicAge": null,
+    "muscleMass": null,
+    "physiqueRating": null,
+    "timestampGMT": 1791225989003,
+    "visceralFat": null,
+    "weight": 78099.0,
+    "weightDelta": -900.0000000000057
+   },
+   "maxWeight": 78099.0,
+   "minWeight": 78099.0,
+   "numOfWeightEntries": 1,
+   "summaryDate": "2026-10-06"
+  },
+  {
+   "allWeightMetrics": [
+    {
+     "bmi": null,
+     "bodyFat": null,
+     "bodyWater": null,
+     "boneMass": null,
+     "calendarDate": "2026-09-28",
+     "date": 1790623197003,
+     "metabolicAge": null,
+     "muscleMass": null,
+     "physiqueRating": null,
+     "timestampGMT": 1790576397003,
+     "visceralFat": null,
+     "weight": 79000.0,
+     "weightDelta": 200.00000000000284
+    }
+   ],
+   "latestWeight": {
+    "bmi": null,
+    "bodyFat": null,
+    "bodyWater": null,
+    "boneMass": null,
+    "calendarDate": "2026-09-28",
+    "date": 1790623197003,
+    "metabolicAge": null,
+    "muscleMass": null,
+    "physiqueRating": null,
+    "timestampGMT": 1790576397003,
+    "visceralFat": null,
+    "weight": 79000.0,
+    "weightDelta": 200.00000000000284
+   },
+   "maxWeight": 79000.0,
+   "minWeight": 79000.0,
+   "numOfWeightEntries": 1,
+   "summaryDate": "2026-09-28"
+  }
+ ],
+ "nextDateWeight": null,
+ "previousDateWeight": {
+  "bmi": null,
+  "bodyFat": null,
+  "bodyWater": null,
+  "boneMass": null,
+  "calendarDate": "2026-06-17",
+  "date": 1781739218007,
+  "metabolicAge": null,
+  "muscleMass": null,
+  "physiqueRating": null,
+  "timestampGMT": 1781703218007,
+  "visceralFat": null,
+  "weight": 76099.0,
+  "weightDelta": -2000.0
+ },
+ "totalAverage": {
+  "bmi": null,
+  "bodyFat": null,
+  "bodyWater": null,
+  "boneMass": null,
+  "from": 1781913600000,
+  "metabolicAge": null,
+  "muscleMass": null,
+  "physiqueRating": null,
+  "until": 1797724799999,
+  "visceralFat": null,
+  "weight": 77468.76923076923
+ }
+}

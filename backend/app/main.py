@@ -1,13 +1,9 @@
-"""Garmin Fetcher — PoC API.
-
-Serves your own Garmin Connect activity data as JSON.
-"""
+"""Garmin Fetcher API: dashboards REST, the coach's MCP mount, and the
+in-process daily sync scheduler."""
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
-
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.metrics import router as metrics_router
@@ -67,41 +63,19 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/api/me")
-def me():
-    """Basic profile info — also a quick check that auth works."""
+@app.get("/api/garmin/status")
+def garmin_status():
+    """Is the Garmin Personal API key still accepted? 401 with the fix if not.
+
+    The key expires on the schedule picked when it was created (30 days to a
+    year), and this is the quickest way to check it without waiting for the
+    nightly sync to log the failure.
+    """
     try:
-        client = get_client()
-        return client.get_full_name(), client.get_unit_system()
+        get_client().check_auth()
     except NotAuthenticated as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-
-
-@app.get("/api/activities")
-def activities(limit: int = Query(default=10, ge=1, le=100)):
-    """Most recent activities (newest first)."""
-    try:
-        client = get_client()
-        return client.get_activities(0, limit)
-    except NotAuthenticated as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-
-
-@app.get("/api/activities/range")
-def activities_range(
-    start: date | None = Query(default=None, description="YYYY-MM-DD, defaults to 30 days ago"),
-    end: date | None = Query(default=None, description="YYYY-MM-DD, defaults to today"),
-):
-    """Activities within a date range."""
-    end = end or date.today()
-    start = start or (end - timedelta(days=30))
-    if start > end:
-        raise HTTPException(status_code=400, detail="start must be <= end")
-    try:
-        client = get_client()
-        return client.get_activities_by_date(start.isoformat(), end.isoformat())
-    except NotAuthenticated as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return {"status": "ok"}
 
 
 # Phase 6 (Plan 06-01, DASH-01) adds the read-only dashboard REST façade over
